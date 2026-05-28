@@ -1,0 +1,75 @@
+{
+  "expo": {
+    "name": "DataLake Attendance",
+    "slug": "datalake-attendance",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.datalake.attendance",
+      "infoPlist": {
+        "NSCameraUsageDescription": "DataLake Attendance uses your camera for secure identity verification via local facial recognition.",
+        "NSLocationWhenInUseUsageDescription": "DataLake Attendance logs your location during clock-ins for auditing purposes.",
+        "NSFaceIDUsageDescription": "DataLake Attendance uses Face ID / Touch ID to secure access to the app.",
+        "NSMicrophoneUsageDescription": "DataLake Attendance requires microphone access as part of the camera session."
+      }
+    },
+    "android": {
+      "package": "com.datalake.attendance",
+      "adaptiveIcon": {
+        "backgroundColor": "#3ecf8e",
+        "foregroundImage": "./assets/icon.png"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-font",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "DataLake Attendance uses your camera for secure identity verification via local facial recognition.",
+          "microphonePermission": "DataLake Attendance requires microphone access as part of the camera session.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "react-native-fast-tflite",
+        {
+          "enableCoreMLDelegate": true,
+          "enableAndroidGpuLibraries": true
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 34,
+            "targetSdkVersion": 34,
+            "minSdkVersion": 26
+          },
+          "ios": {
+            "deploymentTarget": "16.4"
+          }
+        }
+      ]
+    ]
+  }
+}
