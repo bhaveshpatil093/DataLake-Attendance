@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity } from 'react-native';
-import { Camera, useCameraDevice } from 'react-native-vision-camera';
+import { Camera, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
 import { useFaceDetection } from '../hooks/useFaceDetection';
 import { useLiveness } from '../hooks/useLiveness';
 import { Feather } from '@expo/vector-icons';
@@ -9,9 +9,10 @@ import { theme } from '../utils/theme';
 export default function FaceDetectionCamera({ onFaceCentered }) {
   const [hasPermission, setHasPermission] = useState(false);
   const device = useCameraDevice('front');
+  const { requestPermission: requestCameraPermission } = useCameraPermission();
   
   // Custom hook for MLKit face detection
-  const { frameProcessor, face, isFaceInFrame, isCentered } = useFaceDetection();
+  const { faceDetectorOutput, face, isFaceInFrame, isCentered } = useFaceDetection();
   
   // Master orchestrator hook
   const { 
@@ -44,8 +45,8 @@ export default function FaceDetectionCamera({ onFaceCentered }) {
 
   useEffect(() => {
     (async () => {
-      const status = await Camera.requestCameraPermission();
-      setHasPermission(status === 'granted');
+      const isGranted = await requestCameraPermission();
+      setHasPermission(isGranted);
     })();
   }, []);
 
@@ -80,7 +81,7 @@ export default function FaceDetectionCamera({ onFaceCentered }) {
         style={StyleSheet.absoluteFill}
         device={device}
         isActive={true}
-        frameProcessor={frameProcessor}
+        outputs={[faceDetectorOutput]}
         pixelFormat="yuv" // Recommended for MLKit performance
       />
 

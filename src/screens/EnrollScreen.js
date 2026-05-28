@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, SafeAreaView, ActivityIndicator, Alert } from 'react-native';
-import { Camera, useCameraDevice } from 'react-native-vision-camera';
-import { useNavigation } from '@react-navigation/native';
+import { Camera, useCameraDevice, useCameraPermission, usePhotoOutput } from 'react-native-vision-camera';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as FileSystem from 'expo-file-system';
 
@@ -20,26 +20,29 @@ import { strings } from '../utils/strings';
 export default function EnrollScreen() {
   const navigation = useNavigation();
   const { showToast } = useToast();
-  const cameraRef = useRef(null);
-  
+
   const [fullName, setFullName] = useState('');
   const [employeeId, setEmployeeId] = useState('');
   const [department, setDepartment] = useState('');
-  
+
   const [hasPermission, setHasPermission] = useState(false);
   const [isEnrolling, setIsEnrolling] = useState(false);
   const device = useCameraDevice('front');
-  
-  // Basic face detection for enrollment (we don't need full liveness here)
-  const { frameProcessor, face, isFaceInFrame, isCentered } = useFaceDetection();
+  const { requestPermission: requestCameraPermission } = useCameraPermission();
+
+  // v5: Photo output hook
+  const photoOutput = usePhotoOutput();
+
+  // Face detection output hook
+  const { faceDetectorOutput, face, isFaceInFrame, isCentered } = useFaceDetection();
 
   // Track if face is stable for a brief moment before allowing capture
   const [isReadyToCapture, setIsReadyToCapture] = useState(false);
 
   useEffect(() => {
     (async () => {
-      const status = await Camera.requestCameraPermission();
-      setHasPermission(status === 'granted');
+      const isGranted = await requestCameraPermission();
+      setHasPermission(isGranted);
     })();
   }, []);
 
@@ -54,7 +57,6 @@ export default function EnrollScreen() {
   useEffect(() => {
     let timeout;
     if (isFaceInFrame && isCentered) {
-      // Require the face to be centered for 500ms before enabling capture
       timeout = setTimeout(() => {
         setIsReadyToCapture(true);
       }, 500);
@@ -64,18 +66,14 @@ export default function EnrollScreen() {
     return () => clearTimeout(timeout);
   }, [isFaceInFrame, isCentered]);
 
-  const getStatusText = () => {
-    if (!isFaceInFrame) return "No face detected";
-    if (!isCentered) return "Center your face";
-    if (!isReadyToCapture) return "Hold still";
-    return "Ready to capture";
-  };
-
   const isFormValid = fullName.trim().length > 0 && employeeId.trim().length > 0;
   const canSubmit = isFormValid && isReadyToCapture && !isEnrolling;
 
   const handleEnroll = async () => {
-    if (!cameraRef.current || !face) return;
+    if (!face) {
+      showToast('Please align your face in the frame first.', 'error');
+      return;
+    }
 
     setIsEnrolling(true);
 
@@ -100,33 +98,27 @@ export default function EnrollScreen() {
         }
       }
 
-      // 2. Capture a still frame from Vision Camera
-      const photo = await cameraRef.current.takePhoto({
-        quality: 80,
-        skipMetadata: true
-      });
+      // 2. Capture a photo using the v5 API
+      const photoFile = await photoOutput.capturePhotoToFile({}, {});
+      const photoPath = `file://${photoFile.filePath}`;
 
       // 3. Crop the image to the detected face bounding box with 20% margin
       const bounds = face.bounds;
       const marginX = bounds.width * 0.2;
       const marginY = bounds.height * 0.2;
-
-      // Ensure crop dimensions stay within image bounds
       const originX = Math.max(0, bounds.x - marginX);
       const originY = Math.max(0, bounds.y - marginY);
-      const cropWidth = Math.min(photo.width - originX, bounds.width + marginX * 2);
-      const cropHeight = Math.min(photo.height - originY, bounds.height + marginY * 2);
-
-      const photoUri = photo.path.startsWith('file://') ? photo.path : `file://${photo.path}`;
+      // Use a safe minimum size for crop
+      const cropWidth = Math.max(10, bounds.width + marginX * 2);
+      const cropHeight = Math.max(10, bounds.height + marginY * 2);
 
       const manipResult = await ImageManipulator.manipulateAsync(
-        photoUri,
+        photoPath,
         [{ crop: { originX, originY, width: cropWidth, height: cropHeight } }],
         { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true }
       );
 
-      // 4. Pass the cropped face image base64 to extract embedding vector
-      // Our utility is currently mocked to use deterministic values based on base64 string
+      // 4. Extract face embedding
       const embedding = await extractFaceEmbedding(manipResult.base64, true);
 
       // 5. Save to database
@@ -142,11 +134,12 @@ export default function EnrollScreen() {
           thumbnailUri: manipResult.uri
         }
       });
+
       // Reset form
       setFullName('');
       setEmployeeId('');
       setDepartment('');
-      
+
     } catch (error) {
       console.error("Enrollment failed:", error);
       showToast(error.message || strings.enroll.enrollFailed, 'error');
@@ -158,7 +151,7 @@ export default function EnrollScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <Header title={strings.enroll.header} showBack />
-      
+
       <ScrollView contentContainerStyle={styles.scrollContainer}>
         <View style={styles.formGroup}>
           <TextInput
@@ -188,12 +181,10 @@ export default function EnrollScreen() {
           {hasPermission && device ? (
             <View style={styles.cameraWrapper}>
               <Camera
-                ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 device={device}
                 isActive={!isEnrolling}
-                photo={true}
-                frameProcessor={frameProcessor}
+                outputs={[photoOutput, faceDetectorOutput]}
                 pixelFormat="yuv"
               />
               <View style={[
@@ -241,14 +232,7 @@ const styles = StyleSheet.create({
   },
   scrollContainer: {
     padding: theme.spacing.xl,
-    paddingBottom: theme.spacing['64'], // 64px padding at bottom
-  },
-  sectionHeader: {
-    fontFamily: 'Inter_500Medium',
-    fontSize: 28,
-    color: theme.colors.ink,
-    letterSpacing: -0.5,
-    marginBottom: theme.spacing.xl,
+    paddingBottom: theme.spacing['64'],
   },
   formGroup: {
     marginBottom: theme.spacing['32'],
@@ -257,9 +241,9 @@ const styles = StyleSheet.create({
     marginBottom: theme.spacing.lg,
   },
   cameraCard: {
-    padding: 0, // Override card padding to let camera fill
+    padding: 0,
     overflow: 'hidden',
-    aspectRatio: 1, // 1:1 aspect ratio
+    aspectRatio: 1,
     marginBottom: theme.spacing.md,
   },
   cameraWrapper: {
@@ -282,7 +266,21 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(62, 207, 142, 0.1)',
   },
   boundingBoxReady: {
-    backgroundColor: 'rgba(62, 207, 142, 0.2)', // Slightly darker green when ready
+    backgroundColor: 'rgba(62, 207, 142, 0.2)',
+  },
+  overlayTextContainer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    padding: theme.spacing.md,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+  },
+  overlayText: {
+    fontFamily: 'Inter_500Medium',
+    fontSize: 14,
+    color: theme.colors.canvasWhite,
   },
   cameraPlaceholder: {
     flex: 1,
@@ -294,12 +292,6 @@ const styles = StyleSheet.create({
     ...theme.typography.caption,
     color: theme.colors.inkMute,
     marginTop: theme.spacing.md,
-  },
-  statusLabel: {
-    ...theme.typography.body16,
-    color: theme.colors.inkMute,
-    textAlign: 'center',
-    marginBottom: theme.spacing['32'],
   },
   submitButton: {
     marginTop: 'auto',

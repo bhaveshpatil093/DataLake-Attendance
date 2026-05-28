@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, ScrollView, TextInput, Switch, Alert, TouchableOpacity } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
-import { MMKV } from 'react-native-mmkv';
+import { createMMKV } from 'react-native-mmkv';
 import Constants from 'expo-constants';
 
 import { theme } from '../utils/theme';
@@ -14,7 +14,7 @@ import { wipeAllData } from '../services/database';
 import { strings } from '../utils/strings';
 import { SecureStorage } from '../utils/config';
 
-const storage = new MMKV();
+const storage = createMMKV();
 
 export default function SettingsScreen() {
   const navigation = useNavigation();

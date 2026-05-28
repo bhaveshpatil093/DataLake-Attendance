@@ -2,15 +2,15 @@ import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, ScrollView, Dimensions, Linking, Alert } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
-import { Camera } from 'react-native-vision-camera';
+import { Camera, useCameraPermission } from 'react-native-vision-camera';
 import * as Location from 'expo-location';
-import { MMKV } from 'react-native-mmkv';
+import { createMMKV } from 'react-native-mmkv';
 
 import { theme } from '../utils/theme';
 import { strings } from '../utils/strings';
 import Button from '../components/Button';
 
-const storage = new MMKV();
+const storage = createMMKV();
 const { width } = Dimensions.get('window');
 
 const SLIDES = [
@@ -38,6 +38,7 @@ export default function OnboardingScreen() {
   const navigation = useNavigation();
   const [activeIndex, setActiveIndex] = useState(0);
   const [permissionError, setPermissionError] = useState(false);
+  const { requestPermission: requestCameraPermission } = useCameraPermission();
   const scrollRef = useRef(null);
 
   const handleScroll = (event) => {
@@ -55,10 +56,10 @@ export default function OnboardingScreen() {
 
   const handlePermissions = async () => {
     try {
-      const cameraStatus = await Camera.requestCameraPermission();
+      const isCameraGranted = await requestCameraPermission();
       const { status: locationStatus } = await Location.requestForegroundPermissionsAsync();
       
-      if (cameraStatus !== 'granted') {
+      if (!isCameraGranted) {
         Alert.alert(strings.onboarding.cameraPermTitle, strings.onboarding.cameraPermBody, [{ text: strings.common.ok }]);
         setPermissionError(true);
         return;
@@ -96,7 +97,7 @@ export default function OnboardingScreen() {
           <Button 
             label={strings.common.tryAgain} 
             variant="outline" 
-            onPress={() => setPermissionError(false)}
+            onPress={handlePermissions}
           />
         </View>
       </SafeAreaView>

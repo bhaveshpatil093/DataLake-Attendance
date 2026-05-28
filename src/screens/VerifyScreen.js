@@ -1,14 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, SafeAreaView, ActivityIndicator, Alert, Image } from 'react-native';
-import { Camera, useCameraDevice } from 'react-native-vision-camera';
+import { Camera, useCameraDevice, useCameraPermission, usePhotoOutput } from 'react-native-vision-camera';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Feather } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import * as Device from 'expo-device';
 import * as ImageManipulator from 'expo-image-manipulator';
-import { MMKV } from 'react-native-mmkv';
+import { createMMKV } from 'react-native-mmkv';
 
-const storage = new MMKV();
+const storage = createMMKV();
 
 import Header from '../components/Header';
 import TextInput from '../components/TextInput';
@@ -32,6 +32,7 @@ export default function VerifyScreen() {
 
   const [employeeId, setEmployeeId] = useState('');
   const [prefetchedFace, setPrefetchedFace] = useState(null);
+  const { requestPermission: requestCameraPermission } = useCameraPermission();
   const [isVerifying, setIsVerifying] = useState(false);
   const [hasPermission, setHasPermission] = useState(false);
   const [locationPerm, setLocationPerm] = useState(false);
@@ -50,11 +51,14 @@ export default function VerifyScreen() {
   );
 
   const device = useCameraDevice('front');
-  
+
+  // v5: Photo output hook
+  const photoOutput = usePhotoOutput();
+
   // Face Detection & Liveness
-  const { frameProcessor, face, isFaceInFrame, isCentered } = useFaceDetection();
-  
-  const { 
+  const { faceDetectorOutput, face, isFaceInFrame, isCentered } = useFaceDetection();
+
+  const {
     state: livenessState,
     currentChallenge,
     completedChallenges,
@@ -62,8 +66,7 @@ export default function VerifyScreen() {
     timeoutExpired,
     start,
     reset: resetLiveness,
-    headTurnPhase,
-    activeChallenge
+    headTurnPhase
   } = useLiveness(face);
 
   const handleIdBlur = async () => {
@@ -83,9 +86,9 @@ export default function VerifyScreen() {
 
   useEffect(() => {
     (async () => {
-      const status = await Camera.requestCameraPermission();
-      setHasPermission(status === 'granted');
-      
+      const isGranted = await requestCameraPermission();
+      setHasPermission(isGranted);
+
       const locStatus = await Location.requestForegroundPermissionsAsync();
       setLocationPerm(locStatus.status === 'granted');
     })();
@@ -97,11 +100,11 @@ export default function VerifyScreen() {
     // 1. Pre-Flight Check
     const isDemo = storage.getBoolean('DEMO_MODE') || false;
     let record = prefetchedFace || await getFaceByEmployeeId(employeeId);
-    
+
     if (!record && isDemo && DEMO_PROFILES[employeeId]) {
       record = DEMO_PROFILES[employeeId];
     }
-    
+
     if (!record) {
       Alert.alert("Not Enrolled", `No enrollment found for ID ${employeeId}.`);
       return;
@@ -116,7 +119,7 @@ export default function VerifyScreen() {
         if (diffMs < 30 * 60 * 1000) {
           const remainMins = Math.ceil((30 * 60 * 1000 - diffMs) / 60000);
           Alert.alert(
-            "Security Lockout", 
+            "Security Lockout",
             `Too many failed verification attempts. This ID is locked for ${remainMins} more minutes to prevent brute-force attacks.`
           );
           return;
@@ -125,7 +128,7 @@ export default function VerifyScreen() {
         }
       }
     }
-    
+
     setEnrolledRecord(record);
     setIsVerifying(true);
     setVerificationResult(null);
@@ -162,9 +165,9 @@ export default function VerifyScreen() {
   // 3. Listen for all challenges passed
   useEffect(() => {
     let active = true;
-    
+
     const processFinalVerification = async () => {
-      if (!cameraRef.current || !face || !enrolledRecord) return;
+      if (!face || !enrolledRecord) return;
       setIsProcessingEmbedding(true);
 
       try {
@@ -178,20 +181,20 @@ export default function VerifyScreen() {
           isMatch = true;
           score = 0.91; // Simulated confidence
         } else {
-          // Real Flow
-          const photo = await cameraRef.current.takePhoto({ quality: 80, skipMetadata: true });
-          
+          // Real Flow using v5 photo capture
+          const photoFile = await photoOutput.capturePhotoToFile({}, {});
+          const photoPath = `file://${photoFile.filePath}`;
+
           const bounds = face.bounds;
           const marginX = bounds.width * 0.2;
           const marginY = bounds.height * 0.2;
           const originX = Math.max(0, bounds.x - marginX);
           const originY = Math.max(0, bounds.y - marginY);
-          const cropWidth = Math.min(photo.width - originX, bounds.width + marginX * 2);
-          const cropHeight = Math.min(photo.height - originY, bounds.height + marginY * 2);
-          
-          const photoUri = photo.path.startsWith('file://') ? photo.path : `file://${photo.path}`;
+          const cropWidth = Math.max(10, bounds.width + marginX * 2);
+          const cropHeight = Math.max(10, bounds.height + marginY * 2);
+
           const manipResult = await ImageManipulator.manipulateAsync(
-            photoUri,
+            photoPath,
             [{ crop: { originX, originY, width: cropWidth, height: cropHeight } }],
             { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG, base64: true }
           );
@@ -201,7 +204,7 @@ export default function VerifyScreen() {
 
           const threshold = 0.75;
           isMatch = compareFaces(storedEmbedding, liveEmbedding, threshold);
-          
+
           let dotProduct = 0;
           let normA = 0; let normB = 0;
           for (let i = 0; i < storedEmbedding.length; i++) {
@@ -229,20 +232,20 @@ export default function VerifyScreen() {
           isMatch,
           score,
           Device.modelId || Device.osName || 'Unknown Device',
-          gpsCoords?.lat || null,
-          gpsCoords?.long || null
+          gpsCoords?.latitude || null,
+          gpsCoords?.longitude || null
         );
 
         if (active) {
           setIsVerifying(false);
           setIsProcessingEmbedding(false);
           resetLiveness();
-          
+
           navigation.navigate('VerificationResult', {
             isMatch,
             score,
             employee: enrolledRecord,
-            employeeId, // pass raw id for failure screen if needed
+            employeeId,
             timestamp: new Date().toISOString()
           });
         }
@@ -252,6 +255,7 @@ export default function VerifyScreen() {
         showToast(e.message || strings.verify.verifyFailed, 'error');
         resetLiveness();
         setIsVerifying(false);
+        if (active) setIsProcessingEmbedding(false);
       }
     };
 
@@ -265,13 +269,13 @@ export default function VerifyScreen() {
   let instructionText = strings.verify.instruction;
   if (isProcessingEmbedding) {
     instructionText = strings.verify.processing;
-  } else if (isVerifying && activeChallenge) {
-    if (activeChallenge.type === 'BLINK') instructionText = strings.verify.liveness.step1;
-    if (activeChallenge.type === 'HEAD_TURN' && headTurnPhase === 'left') instructionText = strings.verify.liveness.step2_left;
-    if (activeChallenge.type === 'HEAD_TURN' && headTurnPhase === 'right') instructionText = strings.verify.liveness.step2_right;
-    if (activeChallenge.type === 'SMILE') instructionText = strings.verify.liveness.step3;
+  } else if (isVerifying && currentChallenge) {
+    if (currentChallenge === 'blink') instructionText = strings.verify.liveness.step1;
+    if (currentChallenge === 'headTurn' && headTurnPhase === 'awaiting-turn') instructionText = strings.verify.liveness.step2_left;
+    if (currentChallenge === 'headTurn' && headTurnPhase === 'awaiting-return') instructionText = strings.verify.liveness.step2_right;
+    if (currentChallenge === 'smile') instructionText = strings.verify.liveness.step3;
   }
-  
+
   if (allChallengesPassed) {
     instructionText = strings.verify.liveness.passed;
   } else if (timeoutExpired) {
@@ -281,10 +285,10 @@ export default function VerifyScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <Header />
-      
+
       <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
         <Text style={styles.sectionHeader}>Verify Identity</Text>
-        
+
         <View style={styles.instructionContainer} accessibilityLiveRegion="polite">
           <Text style={styles.instructionText}>{instructionText}</Text>
         </View>
@@ -308,9 +312,8 @@ export default function VerifyScreen() {
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 device={device}
-                isActive={isVerifying && !isProcessingEmbedding}
-                photo={true}
-                frameProcessor={frameProcessor}
+                isActive={true}
+                outputs={[photoOutput, faceDetectorOutput]}
                 pixelFormat="yuv"
               />
               {/* Overlay Bounding Box */}
@@ -322,9 +325,18 @@ export default function VerifyScreen() {
                 ]} />
               )}
               {(!isVerifying || isProcessingEmbedding) && (
-                <View style={styles.cameraPlaceholder}>
-                  <Feather name="camera-off" size={32} color={theme.colors.inkMute} />
-                  <Text style={styles.cameraPlaceholderText}>Camera inactive</Text>
+                <View style={styles.cameraOverlay}>
+                  {isProcessingEmbedding ? (
+                    <>
+                      <ActivityIndicator size="large" color={theme.colors.primaryEmerald} />
+                      <Text style={styles.cameraPlaceholderText}>Verifying...</Text>
+                    </>
+                  ) : (
+                    <>
+                      <Feather name="camera" size={32} color={theme.colors.inkMute} />
+                      <Text style={styles.cameraPlaceholderText}>Start verification to activate camera</Text>
+                    </>
+                  )}
                 </View>
               )}
             </View>
@@ -343,10 +355,10 @@ export default function VerifyScreen() {
               {[0, 1, 2].map((index) => {
                 const isCompleted = completedChallenges.length > index;
                 return (
-                  <View 
-                    key={index} 
+                  <View
+                    key={index}
                     style={[
-                      styles.progressCircle, 
+                      styles.progressCircle,
                       isCompleted && styles.progressCircleActive
                     ]}
                   />
@@ -355,7 +367,7 @@ export default function VerifyScreen() {
             </View>
 
             <Text style={[
-              styles.instructionText,
+              styles.challengeText,
               (allChallengesPassed || livenessState === 'success_pause') && styles.instructionTextSuccess,
               timeoutExpired && styles.instructionTextError
             ]}>
@@ -402,17 +414,26 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
     marginBottom: theme.spacing.xl,
   },
+  instructionContainer: {
+    marginBottom: theme.spacing.xl,
+  },
+  instructionText: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 16,
+    color: theme.colors.inkMute,
+    textAlign: 'center',
+  },
   formGroup: {
     marginBottom: theme.spacing.xl,
   },
   cameraCard: {
     padding: 0,
     overflow: 'hidden',
-    height: 380, // Tall card for verification
+    height: 380,
     marginBottom: theme.spacing.xl,
     borderWidth: 1,
     borderColor: theme.colors.hairline,
-    borderRadius: theme.radius.lg, // 12px
+    borderRadius: theme.radius.lg,
   },
   cameraWrapper: {
     flex: 1,
@@ -434,16 +455,26 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.primaryDeep,
     backgroundColor: 'rgba(62, 207, 142, 0.1)',
   },
-  cameraPlaceholder: {
+  cameraOverlay: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    gap: theme.spacing.md,
+  },
+  cameraPlaceholder: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
     backgroundColor: theme.colors.canvasSoft,
+    gap: theme.spacing.md,
   },
   cameraPlaceholderText: {
-    ...theme.typography.caption,
-    color: theme.colors.inkMute,
-    marginTop: theme.spacing.md,
+    fontFamily: 'Inter_400Regular',
+    fontSize: 14,
+    color: theme.colors.canvasWhite,
+    textAlign: 'center',
+    paddingHorizontal: theme.spacing.xl,
   },
   livenessContainer: {
     alignItems: 'center',
@@ -465,7 +496,7 @@ const styles = StyleSheet.create({
   progressCircleActive: {
     backgroundColor: theme.colors.primaryEmerald,
   },
-  instructionText: {
+  challengeText: {
     fontFamily: 'Inter_500Medium',
     fontSize: 18,
     color: theme.colors.ink,
@@ -475,7 +506,7 @@ const styles = StyleSheet.create({
     color: theme.colors.primaryEmerald,
   },
   instructionTextError: {
-    color: theme.colors.danger, // Red for timeout/error
+    color: theme.colors.danger,
   },
   buttonContainer: {
     marginTop: 'auto',

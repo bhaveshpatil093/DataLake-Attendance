@@ -25,12 +25,12 @@ import OnboardingScreen from './src/screens/OnboardingScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import NetInfo from '@react-native-community/netinfo';
 import { runSync } from './src/services/syncService';
-import { MMKV } from 'react-native-mmkv';
+import { createMMKV } from 'react-native-mmkv';
 import * as LocalAuthentication from 'expo-local-authentication';
 import Button from './src/components/Button';
 import { ToastProvider, globalToastRef } from './src/components/ToastProvider';
 
-const storage = new MMKV();
+const storage = createMMKV();
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
@@ -106,7 +106,7 @@ export default function App() {
           Inter_500Medium,
         });
         await initDatabase(); // Initialize SQLite tables
-        
+
         const hasOnboarded = storage.getBoolean('HAS_ONBOARDED');
         if (!hasOnboarded) {
           setInitialRoute('Onboarding');
@@ -126,15 +126,15 @@ export default function App() {
 
     const unsubscribe = NetInfo.addEventListener(state => {
       const isCurrentlyOnline = state.isConnected && state.isInternetReachable !== false;
-      
+
       // If transitioned from offline to online
       if (isOnlineRef.current === false && isCurrentlyOnline) {
         console.log('[Background Sync] Device came online. Triggering sync in 5s...');
-        
+
         setTimeout(async () => {
           try {
             // Null logger for background sync to not clutter anything
-            const { success } = await runSync(() => {});
+            const { success } = await runSync(() => { });
             if (success > 0) {
               globalToastRef.current?.showToast(strings.app.bgSyncSuccess(success), 'success');
             }
@@ -143,7 +143,7 @@ export default function App() {
           }
         }, 5000);
       }
-      
+
       isOnlineRef.current = isCurrentlyOnline;
     });
 
@@ -217,7 +217,7 @@ export default function App() {
         )}
         <NavigationContainer theme={AppTheme}>
           <StatusBar barStyle={isDemoMode ? "light-content" : "dark-content"} backgroundColor={isDemoMode ? "#f59e0b" : theme.colors.canvasWhite} />
-          <Stack.Navigator 
+          <Stack.Navigator
             initialRouteName={initialRoute}
             screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.colors.canvasWhite } }}
           >

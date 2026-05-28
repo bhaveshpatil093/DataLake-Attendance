@@ -1,4 +1,4 @@
-import { MMKV } from 'react-native-mmkv';
+import { createMMKV } from 'react-native-mmkv';
 import { globalToastRef } from '../components/ToastProvider';
 import { 
   getUnsyncedAttendanceLogs, 
@@ -12,7 +12,7 @@ import {
 } from './database';
 import { SecureStorage } from '../utils/config';
 
-const storage = new MMKV();
+const storage = createMMKV();
 const BATCH_SIZE = 20;
 
 /**
